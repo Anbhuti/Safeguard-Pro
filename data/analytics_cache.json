@@ -1,0 +1,120 @@
+{
+  "total_incidents": 172766,
+  "crime_types": {
+    "THEFT": 34908,
+    "BATTERY": 32598,
+    "CRIMINAL DAMAGE": 20045,
+    "NARCOTICS": 18026,
+    "OTHER OFFENSE": 11589,
+    "ASSAULT": 11019,
+    "BURGLARY": 9092,
+    "MOTOR VEHICLE THEFT": 8095,
+    "ROBBERY": 6542,
+    "DECEPTIVE PRACTICE": 5600
+  },
+  "hourly_trends": {
+    "0": 8869,
+    "1": 5547,
+    "2": 4588,
+    "3": 3718,
+    "4": 2795,
+    "5": 2379,
+    "6": 2585,
+    "7": 3896,
+    "8": 5848,
+    "9": 7207,
+    "10": 7169,
+    "11": 7766,
+    "12": 9293,
+    "13": 8435,
+    "14": 8807,
+    "15": 9476,
+    "16": 8888,
+    "17": 8829,
+    "18": 9667,
+    "19": 9885,
+    "20": 10114,
+    "21": 9771,
+    "22": 9388,
+    "23": 7846
+  },
+  "daily_trends": {
+    "0": 25023,
+    "1": 25693,
+    "2": 24591,
+    "3": 24503,
+    "4": 25940,
+    "5": 24576,
+    "6": 22440
+  },
+  "monthly_trends": {
+    "1": 86244,
+    "2": 14859,
+    "3": 4825,
+    "4": 28350,
+    "5": 36094,
+    "6": 374,
+    "7": 313,
+    "8": 301,
+    "9": 343,
+    "10": 344,
+    "11": 353,
+    "12": 366
+  },
+  "yearly_trends": {
+    "2001": 43297,
+    "2002": 83,
+    "2003": 116,
+    "2004": 3,
+    "2005": 603,
+    "2006": 49145,
+    "2008": 34981,
+    "2009": 413,
+    "2010": 178,
+    "2011": 200,
+    "2012": 186,
+    "2013": 217,
+    "2014": 155,
+    "2015": 21571,
+    "2016": 21618
+  },
+  "avg_risk": 2.86,
+  "hotspot_count": 72149,
+  "recent_alerts": [
+    {
+      "id": 1,
+      "type": "Robbery",
+      "location": "Austin, W Division St",
+      "time": "3 mins ago",
+      "severity": "High"
+    },
+    {
+      "id": 2,
+      "type": "Theft",
+      "location": "Englewood, S Halsted St",
+      "time": "18 mins ago",
+      "severity": "Medium"
+    },
+    {
+      "id": 3,
+      "type": "Assault",
+      "location": "Loop, N Michigan Ave",
+      "time": "1 hr ago",
+      "severity": "High"
+    },
+    {
+      "id": 4,
+      "type": "Vandalism",
+      "location": "Lakeview, N Clark St",
+      "time": "3 hrs ago",
+      "severity": "Low"
+    },
+    {
+      "id": 5,
+      "type": "Burglary",
+      "location": "Humboldt Park, W Chicago",
+      "time": "5 hrs ago",
+      "severity": "Medium"
+    }
+  ]
+}
