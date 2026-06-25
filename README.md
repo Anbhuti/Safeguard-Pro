@@ -36,6 +36,12 @@
 
 ## 🏗️ Getting Started
 
+### 1. Clone the repository
+```bash
+git clone https://github.com/Anbhuti/Safeguard-Pro.git
+cd AI-Crime-Prediction-and-Safety-Map
+```
+
 ### 1. Backend Setup
 ```bash
 cd backend
