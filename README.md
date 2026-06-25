@@ -36,20 +36,14 @@
 
 ## 🏗️ Getting Started
 
-### 1. Clone the repository
-```bash
-git clone https://github.com/amitsomvanshii/AI-Crime-Prediction-and-Safety-Map.git
-cd AI-Crime-Prediction-and-Safety-Map
-```
-
-### 2. Backend Setup
+### 1. Backend Setup
 ```bash
 cd backend
 pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 
-### 3. Frontend Setup
+### 2. Frontend Setup
 ```bash
 cd ../frontend
 npm install
