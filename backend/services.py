@@ -72,45 +72,49 @@ class CrimeAI:
         d_sin  = math.sin(2 * math.pi * day  / 7)
         d_cos  = math.cos(2 * math.pi * day  / 7)
 
-        # Check against hotspots
+        # Check against hotspots (Adjusted threshold for Chicago density)
         hotspots = [(41.8904,-87.7621),(41.7753,-87.6416),(41.8086,-87.6691),(41.7508,-87.7133)]
-        near = int(any(math.sqrt((lat-h)**2+(lon-l)**2) < 0.015 for h,l in hotspots) or incident_count > 400)
+        near = int(any(math.sqrt((lat-h)**2+(lon-l)**2) < 0.012 for h,l in hotspots) or incident_count > 800)
 
         X = np.array([[lat, lon, hr_sin, hr_cos, d_sin, d_cos, is_weekend, is_night, near, month]])
         X_s = self.scaler.transform(X)
         ml_score = float(np.clip(self.model.predict(X_s)[0], 0, 100))
         
-        # Scale ML score to be more visible (Percentile-like)
-        adjusted_base = 10 * math.sqrt(ml_score) if ml_score > 0 else 0
+        # ── 3. DYNAMIC SCALING & TEMPORAL SENSITIVITY ──
+        # Normalize the ML score to ensure it utilizes the full 0-100 spectrum
+        # If ml_score is stuck low (e.g. 10), we amplify it into a "Tactical Base"
+        tactical_base = (ml_score * 3.5) + (math.log10(max(1, incident_count)) * 5)
         
-        # ── 3. HYBRID LOGIC (ENSURING CONSISTENCY) ──
-        # Force high risk if historical count is high (User's Ground Truth)
-        if incident_count > 600:
-            adjusted_base = max(adjusted_base, 75.0)
-        elif incident_count > 200:
-            adjusted_base = max(adjusted_base, 40.0)
-
-        # Apply Temporal Multiplier
-        hourly_counts = [8869, 5547, 4588, 3718, 2795, 2379, 2585, 3896, 5848, 7207, 7169, 7766, 9293, 8435, 8807, 9476, 8888, 8829, 9667, 9885, 10114, 9771, 9388, 7846]
-        min_c, max_c = min(hourly_counts), max(hourly_counts)
-        time_multiplier = 0.8 + ((hourly_counts[hour] - min_c) / (max_c - min_c)) * 0.4
-        
-        hotspot_boost = 1.4 if near else 1.0
-        final_score = float(np.clip(adjusted_base * time_multiplier * hotspot_boost, 0, 100))
-        
-        # Final Floors
+        # Apply Temporal Volatility (User requested: High at night, Low in day)
+        # We use a custom curve that peaks during the "Critical Window" (10 PM - 5 AM)
         if is_night:
-            final_score = max(final_score, 12.0 + (adjusted_base * 0.4))
-        if incident_count > 500:
-            final_score = max(final_score, 68.0) # Ensure High for High Density areas
+            # 1.8x - 2.5x multiplier for night volatility
+            time_mod = 1.8 + (0.7 * (1.0 - (min(abs(hour - 2), abs(hour - 26)) / 12.0)))
+        else:
+            # 0.6x - 1.2x for daytime
+            time_mod = 0.6 + (0.6 * (abs(hour - 14) / 10.0))
+
+        # Density Modifier (Logarithmic scaling to prevent "100-everywhere")
+        density_mod = 1.0 + (math.log10(max(1, incident_count)) / 3.0) 
+        
+        hotspot_boost = 1.25 if near else 1.0
+        
+        # Calculate Final Tactical Score
+        final_score = float(np.clip(tactical_base * time_mod * density_mod * hotspot_boost, 5, 98))
+        
+        # Ensure Night-time has a high floor in high-density areas
+        if is_night and incident_count > 500:
+            final_score = max(final_score, 65.0) # Ensure "High" for high-density night spots
+        elif not is_night and incident_count < 100:
+            final_score = min(final_score, 30.0) # Ensure "Low" for safe day spots
 
         cat = "High" if final_score >= 65 else ("Medium" if final_score >= 35 else "Low")
         
-        desc = f"ML Analysis: {cat} Risk detected. Audit found {incident_count} historical incidents in 1km radius."
-        if incident_count > 500:
-            desc += " This is a statistically significant high-density incident zone."
+        desc = f"Tactical Intelligence: {cat} Risk profile. {incident_count} historical records analyzed."
         if is_night:
-            desc += " Volatility increases at this hour."
+            desc += " [NIGHT SHIFT] heightened volatility detected in this sector."
+        else:
+            desc += " Standard operational safety window."
         
         return {
             "risk_score": round(final_score, 2),

@@ -686,11 +686,4 @@ const Dashboard: React.FC = () => {
   );
 };
 
-Dashboard.AreaChart = AreaChart;
-Dashboard.Area = Area;
-Dashboard.XAxis = XAxis;
-Dashboard.YAxis = YAxis;
-Dashboard.Tooltip = Tooltip;
-Dashboard.ResponsiveContainer = ResponsiveContainer;
-
 export default Dashboard;

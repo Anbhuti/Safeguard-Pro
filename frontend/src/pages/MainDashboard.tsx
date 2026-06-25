@@ -11,14 +11,17 @@ import type { Prediction, Incident, Analytics, Contact, User, HazardPin, FleetMe
 import '../index.css';
 import { useNavigate } from 'react-router-dom';
 import type { Tab, AppMode } from '../types';
+import { AreaChart, Area, XAxis, YAxis, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts';
 
 const CHICAGO: [number,number] = [41.8781, -87.6298];
 
 export default function MainDashboard() {
   const navigate = useNavigate();
   const [user, setUser]             = useState<User | null>(() => {
-    const saved = localStorage.getItem('safeguard_user');
-    return saved ? JSON.parse(saved) : null;
+    try {
+      const saved = localStorage.getItem('safeguard_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch { return null; }
   });
   const [tab, setTab]               = useState<Tab>('map');
   const [appMode, setAppMode]       = useState<AppMode>('Standard Mode');
@@ -58,6 +61,210 @@ export default function MainDashboard() {
   // Panic Siren State
   const [panicMode, setPanicMode]   = useState(false);
   const panicAudioRef = useRef<any>(null);
+
+  // --- FAKE CALL STATE ---
+  const [fakeCallOpen, setFakeCallOpen] = useState(false);
+  const [fakeCallStatus, setFakeCallStatus] = useState<'ringing' | 'active'>('ringing');
+  const [fakeCallTime, setFakeCallTime] = useState(0);
+  const fakeCallInterval = useRef<any>(null);
+  const fakeCallRecognition = useRef<any>(null);
+  const isAISpeaking = useRef(false);
+
+  const getEmails = () => {
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const list = savedContacts
+      .filter(c => c.email && emailRegex.test(c.email.trim()))
+      .map(c => c.email.trim());
+    return list;
+  };
+
+  const refreshAuditLogs = useCallback(async () => {
+    if (!user) return;
+    try {
+      const logs = await api.getAuditLogs(user.email);
+      setAlerts(logs);
+    } catch(e) { console.error('Audit fetch error:', e); }
+  }, [user]);
+
+  const addAlert = useCallback((type: string, severity: string, detail?: string) => {
+    const newAlert = {
+      type, severity, 
+      detail: detail || (userLoc ? `GPS: ${userLoc[0].toFixed(3)}, ${userLoc[1].toFixed(3)}` : 'Chicago Sector'),
+      time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
+    };
+    setAlerts(prev => [newAlert, ...prev].slice(0, 15));
+    setUnreadAlerts(true);
+    toast.success('Tactical Protocol Recorded', { 
+      id: 'audit-log', 
+      style: { background: '#0f172a', color: '#fff', fontWeight: 900, border: '1px solid #0ea5e9' }
+    });
+  }, [userLoc]);
+
+  const handleSOS = async () => {
+    setSosOpen(true); setSosStatus('sending');
+    const loc = userLoc || CHICAGO;
+    const emails = getEmails();
+    if (!emails.length || !user) return;
+    try {
+      await api.sendSOS(loc[0], loc[1], emails, user.name, user.email);
+      setSosStatus('sent');
+      addAlert('🚨 SOS Signal Dispatched', 'High');
+      refreshAuditLogs();
+    } catch { setSosStatus('sent'); }
+  };
+
+  const saveContacts = async () => {
+    if (!user) return;
+    try {
+      const list = contacts.filter(c => c.name && c.email);
+      if (!list.length) {
+        toast.error('Add at least one valid responder');
+        return;
+      }
+      setLoading(true);
+      await api.saveContacts(user.email, list);
+      toast.success('Responder Matrix Secured');
+      const updated = await api.getContacts(user.email);
+      setSavedContacts(updated);
+      setContacts([{name:'',email:''}]);
+    } catch (e) {
+      toast.error('Tactical failure saving contacts');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const deleteSavedContact = async (email: string) => {
+    if (!user) return;
+    try {
+      const filtered = savedContacts.filter(c => c.email !== email);
+      await api.saveContacts(user.email, filtered);
+      setSavedContacts(filtered);
+      toast.success('Responder Access Revoked');
+    } catch (e) {
+      toast.error('System failure revoking access');
+    }
+  };
+
+  const handleVoiceAlert = useCallback(async (transcript: string) => {
+    const loc = userLoc || CHICAGO;
+    const emails = getEmails();
+    addAlert('🎙️ Voice Threat Detected', 'High', `Transcript: "${transcript}"`);
+    if (!emails.length || !user) return;
+    toast('🎙️ Voice alert detected! Sending...', { style:{background:'var(--surface)',color:'#fff'} });
+    await api.voiceAlert(loc[0], loc[1], transcript, emails, user.name, user.email);
+    toast.success('Voice alert sent to relatives');
+    refreshAuditLogs();
+  }, [userLoc, savedContacts, addAlert, user]);
+
+  const speakResponse = (text: string) => {
+    window.speechSynthesis.cancel();
+    isAISpeaking.current = true;
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 1.0; utterance.pitch = 0.9;
+    utterance.onend = () => { setTimeout(() => { isAISpeaking.current = false; }, 500); };
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const riskColor = (cat?: string) => {
+    if (!cat) return 'var(--muted)';
+    const c = cat.toLowerCase();
+    if (c.includes('high')) return '#ef4444';
+    if (c.includes('med')) return '#f59e0b';
+    return '#10b981';
+  };
+
+  const handleToggleSafeHavens = async () => {
+    if (!showSafeHavens) {
+      if (safeHavens.length === 0) {
+        const data = await api.getSafeHavens();
+        setSafeHavens(data);
+      }
+      setShowSafeHavens(true);
+      toast.success('Safe Haven Radar Active');
+    } else {
+      setShowSafeHavens(false);
+    }
+  };
+
+  const handleShiftOptimize = async () => {
+    if (!userLoc) { toast.error('Set your GPS location first'); return; }
+    setLoading(true);
+    try {
+      const res = await api.shiftOptimize(userLoc[0], userLoc[1], shiftOpt.start, shiftOpt.duration);
+      setShiftData(res);
+      toast.success('Shift optimization complete');
+    } catch { toast.error('Optimization failed'); }
+    finally { setLoading(false); }
+  };
+
+  useEffect(() => {
+    if (fakeCallStatus === 'active') {
+      fakeCallInterval.current = setInterval(() => {
+        setFakeCallTime(prev => prev + 1);
+      }, 1000);
+
+      // Start AI Listening for Interactive Call
+      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (SR) {
+        const rec = new SR();
+        rec.continuous = true;
+        rec.interimResults = false;
+        rec.lang = 'en-US';
+
+        rec.onresult = (e: any) => {
+          if (isAISpeaking.current) return;
+
+          const transcript = e.results[e.results.length - 1][0].transcript.toLowerCase();
+          console.log("[Fake Call AI] User said:", transcript);
+          
+          if (transcript.includes('hello') || transcript.includes('hey') || transcript.includes('hi') || transcript.includes('listen')) {
+            speakResponse("Hey! Where are you right now? I was just about to call you.");
+          } else if (transcript.includes('danger') || transcript.includes('help') || transcript.includes('stop') || transcript.includes('wait')) {
+            speakResponse("I am calling the police right now! Send me your location immediately, I'm coming to get you.");
+            handleVoiceAlert(`[GUARDIAN FAKE CALL ALERT] Critical keyword detected: "${transcript}"`);
+          } else if (transcript.includes('where') || transcript.includes('home') || transcript.includes('you')) {
+            speakResponse("I'm at home, but I can leave right now. Just tell me where you are.");
+          }
+        };
+
+        rec.onend = () => {
+          if (fakeCallOpen && fakeCallStatus === 'active') {
+            try { rec.start(); } catch(e) {}
+          }
+        };
+
+        rec.start();
+        fakeCallRecognition.current = rec;
+      }
+    } else {
+      clearInterval(fakeCallInterval.current);
+      if (fakeCallRecognition.current) {
+        try { fakeCallRecognition.current.stop(); } catch(e) {}
+        fakeCallRecognition.current = null;
+      }
+      window.speechSynthesis.cancel();
+      isAISpeaking.current = false;
+    }
+    return () => {
+      clearInterval(fakeCallInterval.current);
+      if (fakeCallRecognition.current) try { fakeCallRecognition.current.stop(); } catch(e) {}
+      window.speechSynthesis.cancel();
+    };
+  }, [fakeCallStatus, fakeCallOpen, handleVoiceAlert]);
+
+  const formatTime = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  const startFakeCall = () => {
+    setFakeCallOpen(true);
+    setFakeCallStatus('ringing');
+    setFakeCallTime(0);
+    toast.success('Guardian Fake Call Initiated', { icon: '📞' });
+  };
 
   // --- TRANSLATION STATE ---
   const [sourceText, setSourceText] = useState('');
@@ -109,6 +316,13 @@ export default function MainDashboard() {
       setAnalytics(d); 
     }).catch(()=>{});
     api.getHazards().then(setHazardPins).catch(()=>{});
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        pos => setUserLoc([pos.coords.latitude, pos.coords.longitude]),
+        () => setUserLoc(CHICAGO)
+      );
+    }
   }, []);
 
   useEffect(() => {
@@ -139,46 +353,6 @@ export default function MainDashboard() {
       return () => clearInterval(inv);
     }
   }, [tab]);
-
-  const getEmails = () => {
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const list = savedContacts
-      .filter(c => c.email && emailRegex.test(c.email.trim()))
-      .map(c => c.email.trim());
-    console.log("[TACTICAL] Active Responders Prepared:", list);
-    return list;
-  };
-
-  const refreshAuditLogs = useCallback(async () => {
-    if (!user) return;
-    try {
-      const logs = await api.getAuditLogs(user.email);
-      setAlerts(logs);
-    } catch(e) { console.error('Audit fetch error:', e); }
-  }, [user]);
-
-  const addAlert = useCallback((type: string, severity: string, detail?: string) => {
-    const newAlert = {
-      type, severity, 
-      detail: detail || (userLoc ? `GPS: ${userLoc[0].toFixed(3)}, ${userLoc[1].toFixed(3)}` : 'Chicago Sector'),
-      time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
-    };
-    setAlerts(prev => [newAlert, ...prev].slice(0, 15));
-    setUnreadAlerts(true);
-    toast.success('Tactical Protocol Recorded', { 
-      id: 'audit-log', 
-      style: {
-        background: '#0f172a',
-        color: '#fff',
-        fontWeight: 900,
-        border: '1px solid #0ea5e9'
-      }
-    });
-  }, [userLoc]);
-
-  useEffect(() => {
-    refreshAuditLogs();
-  }, [refreshAuditLogs]);
 
   const handleMapClick = async (lat: number, lon: number) => {
     if (pickMode === 'user')  { setUserLoc([lat,lon]); setPickMode(null); toast.success('Start location set'); return; }
@@ -253,96 +427,6 @@ export default function MainDashboard() {
       pos => { setUserLoc([pos.coords.latitude, pos.coords.longitude]); toast.success('Location detected!'); },
       ()  => { setUserLoc(CHICAGO); toast('Using Chicago center as location', { icon: '📍' }); }
     );
-  };
-
-  const handleSOS = async () => {
-    setSosOpen(true); setSosStatus('sending');
-    const loc = userLoc || CHICAGO;
-    const emails = getEmails();
-    console.log("[SOS] Recipient Emails:", emails);
-    if (!emails.length) { toast.error('Add contact emails in Settings first'); setSosStatus('idle'); return; }
-    if (!user) return;
-    try {
-      await api.sendSOS(loc[0], loc[1], emails, user.name, user.email);
-      setSosStatus('sent');
-      addAlert('🚨 SOS Signal Dispatched', 'High');
-      refreshAuditLogs();
-    } catch { 
-      setSosStatus('sent'); 
-      addAlert('🚨 SOS Signal Dispatched (Fallback)', 'High');
-    }
-  };
-
-  const handleVoiceAlert = useCallback(async (transcript: string) => {
-    const loc = userLoc || CHICAGO;
-    const emails = getEmails();
-    console.log("[Voice Shield] Recipient Emails:", emails);
-    addAlert('🎙️ Voice Threat Detected', 'High', `Transcript: "${transcript}"`);
-    if (!emails.length || !user) return;
-    toast('🎙️ Voice alert detected! Sending...', { style:{background:'var(--surface)',color:'#fff'} });
-    await api.voiceAlert(loc[0], loc[1], transcript, emails, user.name, user.email);
-    toast.success('Voice alert sent to relatives');
-    refreshAuditLogs();
-  }, [userLoc, savedContacts, addAlert, user]);
-
-  const saveContacts = async () => {
-    if (!user) return;
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const newContacts = contacts
-      .filter(c => c.name.trim() && emailRegex.test(c.email.trim()))
-      .map(c => ({ name: c.name.trim(), email: c.email.trim() }));
-      
-    if (newContacts.length < contacts.filter(c => c.name || c.email).length) {
-      toast.error('Some contacts were ignored due to invalid email format');
-    }
-    
-    if (!newContacts.length) { toast.error('No valid entries to sync'); return; }
-    
-    const total = [...savedContacts, ...newContacts];
-    await api.saveContacts(user.email, total);
-    setSavedContacts(total);
-    setContacts([{name:'', email:''}]);
-    toast.success(`${newContacts.length} Identity Assets Secured!`);
-  };
-
-  const deleteSavedContact = async (email: string) => {
-    if (!user) return;
-    const updated = savedContacts.filter(c => c.email !== email);
-    await api.saveContacts(user.email, updated);
-    setSavedContacts(updated);
-    toast.success('Asset Removed');
-  };
-
-  const riskColor = (cat?: string) => {
-    if (!cat) return 'var(--muted)';
-    const c = cat.toLowerCase();
-    if (c.includes('high')) return '#ef4444';
-    if (c.includes('med')) return '#f59e0b';
-    return '#10b981';
-  };
-
-  const handleToggleSafeHavens = async () => {
-    if (!showSafeHavens) {
-      if (safeHavens.length === 0) {
-        const data = await api.getSafeHavens();
-        setSafeHavens(data);
-      }
-      setShowSafeHavens(true);
-      toast.success('Safe Haven Radar Active');
-    } else {
-      setShowSafeHavens(false);
-    }
-  };
-
-  const handleShiftOptimize = async () => {
-    if (!userLoc) { toast.error('Set your GPS location first'); return; }
-    setLoading(true);
-    try {
-      const res = await api.shiftOptimize(userLoc[0], userLoc[1], shiftOpt.start, shiftOpt.duration);
-      setShiftData(res);
-      toast.success('Shift optimization complete');
-    } catch { toast.error('Optimization failed'); }
-    finally { setLoading(false); }
   };
 
   // ── Mode Specific Handlers ──
@@ -557,7 +641,7 @@ export default function MainDashboard() {
           }}>
             <div>
               <h1 style={{ fontSize: 32, fontWeight: 900, letterSpacing: '-0.02em', color: '#fff' }}>
-                Welcome back, {user?.name.split(' ')[0] || 'Agent'}
+                Welcome back, {user?.name?.split(' ')[0] || 'Agent'}
               </h1>
               <div style={{ display:'flex', gap:16, marginTop:8 }}>
                 <span style={{ fontSize:13, color:'#94a3b8', display:'flex', alignItems:'center', gap:6 }}><Activity size={14} color="#10b981"/> System Status: <b style={{color:'#10b981'}}>Optimal</b></span>
@@ -691,13 +775,24 @@ export default function MainDashboard() {
                           <div style={{ display:'flex', flexDirection:'column', gap:24 }}>
                             <div style={{ padding: '24px', background: '#0f172a', borderRadius: 24, border: '1px solid rgba(255,255,255,0.1)' }}>
                               <div style={{ fontSize: 11, fontWeight: 900, color: '#0ea5e9', textTransform: 'uppercase', marginBottom: 16 }}>12h Forecast Trend</div>
-                              <div style={{ height: 120 }}>
-                                <Dashboard.AreaChart data={trendData}>
-                                  <Dashboard.XAxis dataKey="time" hide />
-                                  <Dashboard.YAxis hide domain={[0, 100]} />
-                                  <Dashboard.Tooltip contentStyle={{background:'#1e293b', border:'none', borderRadius:12, fontSize:10}} />
-                                  <Dashboard.Area type="monotone" dataKey="risk_score" stroke="#0ea5e9" fill="#0ea5e933" strokeWidth={3} />
-                                </Dashboard.AreaChart>
+                              <div style={{ height: 120, width: '100%' }}>
+                                <ResponsiveContainer width="100%" height="100%">
+                                  <AreaChart data={trendData} margin={{ top: 5, right: 5, left: 5, bottom: 5 }}>
+                                    <XAxis dataKey="time" hide />
+                                    <YAxis hide domain={[0, 100]} />
+                                    <RechartsTooltip 
+                                      contentStyle={{background:'#1e293b', border:'1px solid rgba(255,255,255,0.1)', borderRadius:12, fontSize:10, color:'#fff'}}
+                                      itemStyle={{color:'#0ea5e9'}}
+                                    />
+                                    <Area type="monotone" dataKey="risk_score" stroke="#0ea5e9" fill="url(#colorRisk)" fillOpacity={0.3} strokeWidth={3} />
+                                    <defs>
+                                      <linearGradient id="colorRisk" x1="0" y1="0" x2="0" y2="1">
+                                        <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.3}/>
+                                        <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0}/>
+                                      </linearGradient>
+                                    </defs>
+                                  </AreaChart>
+                                </ResponsiveContainer>
                               </div>
                             </div>
 
@@ -795,19 +890,19 @@ export default function MainDashboard() {
 
                   {/* Mode Specific Dynamic Panel */}
                   <div style={{ background: '#fff', borderRadius: 24, padding: 24, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.03)' }}>
-                    <div style={{ display: appMode === 'Standard Mode' ? 'flex' : 'none', flexDirection: 'column', height: '100%' }}>
-                        <div style={{ fontWeight:900, fontSize:18, color:'#0f172a', marginBottom:16, display:'flex', alignItems:'center', gap:10 }}>
-                          <Mic size={20} color="#ec4899"/> Voice Shield AI
-                        </div>
-                        <div style={{ background: '#f8fafc', padding: 24, borderRadius: 24, border: '1px solid #e2e8f0', textAlign: 'center' }}>
-                          <div style={{ fontSize: 16, fontWeight: 900, color: '#1e293b', marginBottom: 16 }}>AI THREAT DETECTION</div>
-                          <VoiceDetector contacts={savedContacts} userLocation={userLoc} onAlert={handleVoiceAlert}/>
+                    
+                    <div style={{ display: appMode === 'Standard Mode' ? 'flex' : 'none', flexDirection: 'column' }}>
+                        <div style={{ padding: '20px', background: '#f8fafc', borderRadius: 20, textAlign: 'center', color: '#64748b', fontSize: 13, fontWeight: 600 }}>
+                          Standard Mode Active. AI Systems are monitoring your environment in the background.
                         </div>
                     </div>
                     
                     <div style={{ display: appMode === 'Women Safety Mode' ? 'block' : 'none' }}>
                         <div style={{ fontSize:18, fontWeight:900, color:'#ec4899', marginBottom:20, display:'flex', alignItems:'center', gap:10 }}><HeartPulse size={20}/> Tactical Defense</div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                          <button onClick={startFakeCall} style={{ width:'100%', padding:'16px', background:'rgba(236,72,153,0.08)', color:'#ec4899', border: '2px solid rgba(236,72,153,0.3)', fontSize:14, fontWeight: 800, borderRadius:16, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, boxShadow: '0 4px 12px rgba(236,72,153,0.1)' }}>
+                            <Phone size={18}/> Trigger Guardian Fake Call
+                          </button>
                           <button onClick={handleSafeHaven} style={{ width:'100%', padding:'16px', background:'rgba(236,72,153,0.08)', color:'#ec4899', border: '1px solid rgba(236,72,153,0.2)', fontSize:14, fontWeight: 700, borderRadius:16, cursor: 'pointer' }}>
                             <ShieldAlert size={18} style={{verticalAlign:'middle', marginRight:8}}/> Route to Nearest Police Station
                           </button>
@@ -883,6 +978,20 @@ export default function MainDashboard() {
                         ) : (
                           <p style={{ fontSize: 13, color: '#94a3b8', textAlign: 'center' }}>Select a property on the map to calculate its historical safety index.</p>
                         )}
+                    </div>
+                  </div>
+                  
+                  {/* Dedicated Voice Shield Box (Standalone in all modes) */}
+                  <div style={{ background: '#fff', borderRadius: 24, padding: 24, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.03)', display: 'flex', flexDirection: 'column' }}>
+                    <div style={{ fontWeight:900, fontSize:18, color:'#0f172a', marginBottom:16, display:'flex', alignItems:'center', gap:10 }}>
+                      <Mic size={20} color="#ec4899"/> Voice Shield AI
+                    </div>
+                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                      <VoiceDetector contacts={savedContacts} userLocation={userLoc} onAlert={handleVoiceAlert}/>
+                      <p style={{ fontSize: 11, color: '#94a3b8', textAlign: 'center', marginTop: 12, fontWeight: 600 }}>
+                        <Shield size={10} style={{verticalAlign:'middle', marginRight:4}}/>
+                        Active Protection Across All Tactical Modes
+                      </p>
                     </div>
                   </div>
 
@@ -1178,7 +1287,70 @@ export default function MainDashboard() {
         )}
       </AnimatePresence>
 
-      </div>
+      {/* ── GUARDIAN FAKE CALL MODAL ── */}
+      <AnimatePresence>
+        {fakeCallOpen && (
+          <motion.div 
+            initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
+            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+            style={{ position:'fixed', inset:0, background:'#000', zIndex:10000, display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'space-between', padding:'60px 20px 100px' }}
+          >
+            {/* Caller Info */}
+            <div style={{ textAlign:'center' }}>
+              <div style={{ width: 100, height: 100, borderRadius: '50%', background: '#334155', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px', border: '2px solid rgba(255,255,255,0.2)' }}>
+                <UserIcon size={50} color="#fff" />
+              </div>
+              <h2 style={{ fontSize: 32, fontWeight: 700, color: '#fff', marginBottom: 8 }}>Home (Dad)</h2>
+              <p style={{ color: 'rgba(255,255,255,0.6)', fontSize: 18 }}>
+                {fakeCallStatus === 'ringing' ? 'Incoming Call...' : formatTime(fakeCallTime)}
+              </p>
+            </div>
+
+            {/* Actions */}
+            <div style={{ width: '100%', maxWidth: 400 }}>
+              {fakeCallStatus === 'ringing' ? (
+                <div style={{ display: 'flex', justifyContent: 'space-around', width: '100%' }}>
+                  <div style={{ textAlign:'center' }}>
+                    <button onClick={() => setFakeCallOpen(false)} style={{ width: 72, height: 72, borderRadius: '50%', background: '#ef4444', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', marginBottom: 12 }}>
+                      <Phone size={30} color="#fff" style={{ transform: 'rotate(135deg)' }} />
+                    </button>
+                    <span style={{ color: '#fff', fontSize: 13, fontWeight: 600 }}>Decline</span>
+                  </div>
+                  <div style={{ textAlign:'center' }}>
+                    <button onClick={() => setFakeCallStatus('active')} className="animate-pulse" style={{ width: 72, height: 72, borderRadius: '50%', background: '#10b981', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', marginBottom: 12 }}>
+                      <Phone size={30} color="#fff" />
+                    </button>
+                    <span style={{ color: '#fff', fontSize: 13, fontWeight: 600 }}>Accept</span>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection:'column', gap: 40, alignItems: 'center' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 32, width: '100%' }}>
+                    {[
+                      { icon: <Mic size={24}/>, label: 'mute' },
+                      { icon: <Settings size={24}/>, label: 'keypad' },
+                      { icon: <Radio size={24}/>, label: 'speaker' },
+                      { icon: <Clock size={24}/>, label: 'add call' },
+                      { icon: <Shield size={24}/>, label: 'FaceTime' },
+                      { icon: <UserIcon size={24}/>, label: 'contacts' }
+                    ].map((item, i) => (
+                      <div key={i} style={{ textAlign: 'center' }}>
+                        <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 8px', color: '#fff' }}>
+                          {item.icon}
+                        </div>
+                        <span style={{ color: '#fff', fontSize: 12, textTransform: 'capitalize' }}>{item.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <button onClick={() => setFakeCallOpen(false)} style={{ width: 72, height: 72, borderRadius: '50%', background: '#ef4444', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+                    <Phone size={30} color="#fff" style={{ transform: 'rotate(135deg)' }} />
+                  </button>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ── PANIC STROBE OVERLAY ── */}
       {panicMode && (
@@ -1187,6 +1359,7 @@ export default function MainDashboard() {
           <button onClick={(e)=>{ e.stopPropagation(); togglePanicSiren(); }}>DEACTIVATE SIREN</button>
         </div>
       )}
+      </div>
     </>
   );
 }

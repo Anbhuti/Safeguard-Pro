@@ -10,3 +10,4 @@ networkx
 python-dotenv
 python-multipart
 sqlalchemy
+deep-translator

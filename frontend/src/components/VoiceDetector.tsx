@@ -15,7 +15,7 @@ const KEYWORDS = [
 ];
 const ALERT_COOLDOWN_MS = 10000; // 10 seconds cooldown between alerts
 
-const VoiceDetector: React.FC<Props> = ({ contacts, userLocation, onAlert }) => {
+const VoiceDetector: React.FC<Props> = ({ contacts: _contacts, userLocation: _userLocation, onAlert }) => {
   const [active, setActive] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [volume, setVolume] = useState(0);
